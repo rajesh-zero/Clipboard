@@ -1,0 +1,11 @@
+node_modules/
+client/node_modules/
+client/dist/
+uploads/
+.env*
+*.env
+!.env.example
+*.zip
+*.log
+*.tsbuildinfo
+.DS_Store

@@ -1,0 +1,30 @@
+{
+  "name": "easyclip",
+  "version": "1.0.0",
+  "description": "Easyclip — fast online clipboard with multi-list organization and automatic article parsing.",
+  "type": "module",
+  "main": "server/src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server/src/server.js",
+    "dev": "node --watch server/src/server.js",
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build",
+    "test": "node --test server/tests/*.test.js",
+    "check": "npm --prefix client run typecheck && npm test"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "bcryptjs": "^3.0.2",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "linkedom": "^0.18.15",
+    "multer": "^2.5.0",
+    "mysql2": "^3.14.0"
+  }
+}
