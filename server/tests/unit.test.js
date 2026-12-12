@@ -103,7 +103,7 @@ describe('Article parser & SSRF protection', () => {
     );
   });
 
-  it('extracts clean article title and body text from HTML', () => {
+  it('extracts clean article title and formatted paragraphs/lists from HTML', () => {
     const html = `
       <!doctype html>
       <html>
@@ -113,14 +113,25 @@ describe('Article parser & SSRF protection', () => {
           <article>
             <h1>How Clipboards Work</h1>
             <p>Clipboards allow instant copying and pasting across apps and devices. This paragraph provides enough readable content for Readability to extract cleanly.</p>
+            <h2>Key Benefits</h2>
             <p>Second paragraph with additional useful details about syncing snippets and reading articles offline.</p>
+            <ul>
+              <li>Syncs across devices</li>
+              <li>Formats paragraphs cleanly</li>
+            </ul>
+            <blockquote>Good tools stay out of your way.</blockquote>
           </article>
         </body>
       </html>
     `;
     const parsed = extractArticleFromHtml(html, 'https://example.com/article');
     assert.equal(parsed.title, 'How Clipboards Work');
-    assert.match(parsed.content, /Clipboards allow instant copying/);
+    assert.match(
+      parsed.content,
+      /Clipboards allow instant copying.*\n\nKey Benefits\n\nSecond paragraph/
+    );
+    assert.match(parsed.content, /• Syncs across devices\n• Formats paragraphs cleanly/);
+    assert.match(parsed.content, /> Good tools stay out of your way\./);
     assert.ok(parsed.metadata.wordCount > 15);
   });
 });

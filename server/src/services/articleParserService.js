@@ -105,8 +105,127 @@ function normalizeArticleText(text) {
   return String(text ?? '')
     .replace(/\r\n/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'TEMPLATE']);
+const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const BLOCK_CONTAINER_TAGS = new Set([
+  'P',
+  'DIV',
+  'SECTION',
+  'ARTICLE',
+  'HEADER',
+  'FOOTER',
+  'MAIN',
+  'ASIDE',
+  'FIGURE',
+  'FIGCAPTION',
+  'ADDRESS',
+  'DETAILS',
+  'SUMMARY',
+]);
+
+export function htmlToFormattedText(htmlFragment, articleTitle = '') {
+  const { document } = parseHTML(
+    `<!doctype html><html><body>${htmlFragment || ''}</body></html>`
+  );
+  const root = document.body || document.documentElement;
+  if (!root) return '';
+
+  const normalizedTitle = articleTitle.trim().toLowerCase();
+  let skippedDuplicateTitle = false;
+
+  function renderChildren(node, inPre = false, listContext = null) {
+    let out = '';
+    for (const child of node.childNodes || []) {
+      out += renderNode(child, inPre, listContext);
+    }
+    return out;
+  }
+
+  function renderNode(node, inPre = false, listContext = null) {
+    if (!node) return '';
+
+    if (node.nodeType === 3) {
+      const raw = node.nodeValue || '';
+      if (inPre) return raw;
+      return raw.replace(/[ \t\r\n\u00a0]+/g, ' ');
+    }
+
+    if (node.nodeType !== 1) return '';
+
+    const tag = (node.tagName || '').toUpperCase();
+    if (SKIP_TAGS.has(tag)) return '';
+
+    if (tag === 'BR') return '\n';
+    if (tag === 'HR') return '\n\n---\n\n';
+
+    if (tag === 'PRE') {
+      const codeText = (node.textContent || '').replace(/\r\n/g, '\n').trim();
+      return codeText ? `\n\n${codeText}\n\n` : '';
+    }
+
+    if (HEADING_TAGS.has(tag)) {
+      const headingText = normalizeArticleText(renderChildren(node, false));
+      if (!headingText) return '';
+      if (!skippedDuplicateTitle && normalizedTitle && headingText.toLowerCase() === normalizedTitle) {
+        skippedDuplicateTitle = true;
+        return '';
+      }
+      return `\n\n${headingText}\n\n`;
+    }
+
+    if (tag === 'BLOCKQUOTE') {
+      const quoteText = normalizeArticleText(renderChildren(node, false));
+      if (!quoteText) return '';
+      const quoted = quoteText
+        .split('\n')
+        .map((line) => (line ? `> ${line}` : '>'))
+        .join('\n');
+      return `\n\n${quoted}\n\n`;
+    }
+
+    if (tag === 'UL' || tag === 'OL') {
+      const ctx = { ordered: tag === 'OL', index: 0 };
+      const inner = renderChildren(node, false, ctx).trim();
+      return inner ? `\n\n${inner}\n\n` : '';
+    }
+
+    if (tag === 'LI') {
+      const itemText = normalizeArticleText(renderChildren(node, false));
+      if (!itemText) return '';
+      if (listContext?.ordered) {
+        listContext.index += 1;
+        return `\n${listContext.index}. ${itemText}`;
+      }
+      return `\n• ${itemText}`;
+    }
+
+    if (tag === 'TR') {
+      const cells = [];
+      for (const cell of node.children || []) {
+        const cellTag = (cell.tagName || '').toUpperCase();
+        if (cellTag === 'TD' || cellTag === 'TH') {
+          const text = normalizeArticleText(renderChildren(cell, false));
+          if (text) cells.push(text);
+        }
+      }
+      return cells.length ? `\n${cells.join(' | ')}\n` : '';
+    }
+
+    if (BLOCK_CONTAINER_TAGS.has(tag)) {
+      const inner = renderChildren(node, inPre);
+      const trimmed = inner.trim();
+      return trimmed ? `\n\n${trimmed}\n\n` : '';
+    }
+
+    return renderChildren(node, inPre, listContext);
+  }
+
+  return normalizeArticleText(renderNode(root));
 }
 
 async function readResponseWithLimit(response, maxBytes) {
@@ -154,28 +273,34 @@ export function extractArticleFromHtml(html, sourceUrl) {
   const reader = new Readability(document);
   const parsed = reader.parse();
 
-  if (parsed && normalizeArticleText(parsed.textContent).length >= 40) {
-    const cleanText = normalizeArticleText(parsed.textContent);
-    const words = cleanText.split(/\s+/).filter(Boolean).length;
-    return {
-      title: (parsed.title || pageTitle || sourceUrl).trim().slice(0, 500),
-      content: cleanText,
-      sourceUrl,
-      metadata: {
-        siteName: parsed.siteName || new URL(sourceUrl).hostname,
-        byline: parsed.byline || null,
-        excerpt: (parsed.excerpt || metaDescription || '').slice(0, 280),
-        wordCount: words,
-        readingMinutes: Math.max(1, Math.round(words / 220)),
-      },
-    };
+  if (parsed) {
+    const resolvedTitle = (parsed.title || pageTitle || sourceUrl).trim().slice(0, 500);
+    const formattedContent = parsed.content
+      ? htmlToFormattedText(parsed.content, resolvedTitle)
+      : normalizeArticleText(parsed.textContent);
+
+    if (formattedContent.length >= 40) {
+      const words = formattedContent.split(/\s+/).filter(Boolean).length;
+      return {
+        title: resolvedTitle,
+        content: formattedContent,
+        sourceUrl,
+        metadata: {
+          siteName: parsed.siteName || new URL(sourceUrl).hostname,
+          byline: parsed.byline || null,
+          excerpt: (parsed.excerpt || metaDescription || '').slice(0, 280),
+          wordCount: words,
+          readingMinutes: Math.max(1, Math.round(words / 220)),
+        },
+      };
+    }
   }
 
   // Fallback for minimalist pages without semantic article wrappers
-  for (const selector of ['script', 'style', 'noscript', 'svg']) {
-    document.querySelectorAll(selector).forEach((el) => el.remove());
-  }
-  const fallbackText = normalizeArticleText(document.body?.textContent || metaDescription);
+  const fallbackBody = document.body?.innerHTML
+    ? htmlToFormattedText(document.body.innerHTML, pageTitle)
+    : '';
+  const fallbackText = fallbackBody || normalizeArticleText(metaDescription);
   if (fallbackText.length < 20) {
     throw new UnprocessableError(
       'Could not extract readable article text from this page (it may require JavaScript or login).',
